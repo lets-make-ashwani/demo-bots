@@ -62,30 +62,42 @@ def init_db():
         print(f"[ERROR] Failed to connect to MongoDB: {e}")
         sys.exit(1)
 
-def is_already_sent(db_conn, msg_id):
+def is_already_sent(db_conn, source_id, msg_id):
     try:
-        return db_conn["scraper_sent"].find_one({"_id": msg_id}) is not None
+        key = f"{source_id}_{msg_id}"
+        return db_conn["scraper_sent"].find_one({"_id": key}) is not None
     except Exception as e:
         print(f"[ERROR] Database read error: {e}")
         return False
 
-def mark_as_sent(db_conn, msg_id):
+def mark_as_sent(db_conn, source_id, msg_id):
     try:
-        db_conn["scraper_sent"].update_one({"_id": msg_id}, {"$set": {"msg_id": msg_id}}, upsert=True)
+        key = f"{source_id}_{msg_id}"
+        db_conn["scraper_sent"].update_one(
+            {"_id": key},
+            {"$set": {"source_id": source_id, "msg_id": msg_id}},
+            upsert=True
+        )
     except Exception as e:
         print(f"[ERROR] Database write error: {e}")
 
-def get_last_processed_id(db_conn):
+def get_last_processed_id(db_conn, source_id):
     try:
-        row = db_conn["scraper_progress"].find_one({"_id": "last_id"})
+        key = f"last_id_{source_id}"
+        row = db_conn["scraper_progress"].find_one({"_id": key})
         return row["last_msg_id"] if row else 0
     except Exception as e:
         print(f"[ERROR] Database read error: {e}")
         return 0
 
-def save_last_processed_id(db_conn, msg_id):
+def save_last_processed_id(db_conn, source_id, msg_id):
     try:
-        db_conn["scraper_progress"].update_one({"_id": "last_id"}, {"$set": {"last_msg_id": msg_id}}, upsert=True)
+        key = f"last_id_{source_id}"
+        db_conn["scraper_progress"].update_one(
+            {"_id": key},
+            {"$set": {"source_id": source_id, "last_msg_id": msg_id}},
+            upsert=True
+        )
     except Exception as e:
         print(f"[ERROR] Database write error: {e}")
 
@@ -242,7 +254,7 @@ async def main():
         try:
             while True:
                 try:
-                    last_processed_id = get_last_processed_id(conn)
+                    last_processed_id = get_last_processed_id(conn, source_id)
                     print(f"[-] Resuming scan from source chat ({source_id}) message ID > {last_processed_id}")
 
                     # Fetch messages newer than the last processed message ID
@@ -275,18 +287,18 @@ async def main():
 
                             # If it's not a video, skip it
                             if not is_video:
-                                save_last_processed_id(conn, msg_id)
+                                save_last_processed_id(conn, source_id, msg_id)
                                 continue
 
                             # Skip if already forwarded
-                            if is_already_sent(conn, msg_id):
-                                save_last_processed_id(conn, msg_id)
+                            if is_already_sent(conn, source_id, msg_id):
+                                save_last_processed_id(conn, source_id, msg_id)
                                 continue
 
                             print(f"[-] Forwarding video/document message {msg_id}...")
                             forwarded_msg = await safe_forward(app, source_id, target_id, msg_id)
                             if forwarded_msg:
-                                mark_as_sent(conn, msg_id)
+                                mark_as_sent(conn, source_id, msg_id)
                                 forwarded_count += 1
                                 
                                 actual_msg = forwarded_msg
@@ -313,7 +325,7 @@ async def main():
                                 else:
                                     print(f"[+] Successfully forwarded message {msg_id}")
                             
-                            save_last_processed_id(conn, msg_id)
+                            save_last_processed_id(conn, source_id, msg_id)
                             await asyncio.sleep(1.5)
                         
                         print(f"[+] Done! Total videos forwarded this run: {forwarded_count}")
